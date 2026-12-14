@@ -3,7 +3,7 @@
     <parent>
         <artifactId>lutece-global-pom</artifactId>
         <groupId>fr.paris.lutece.tools</groupId>
-        <version>8.1.0-SNAPSHOT</version>
+        <version>8.1.0</version>
     </parent>
 
     <modelVersion>4.0.0</modelVersion>
@@ -11,7 +11,7 @@
     <artifactId>plugin-health</artifactId>
     <packaging>lutece-plugin</packaging>
 
-    <version>1.0.2-SNAPSHOT</version>
+    <version>1.0.2-beta-01</version>
     <name>Lutece  health plugin</name>
 
     <repositories>
