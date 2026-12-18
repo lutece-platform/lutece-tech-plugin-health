@@ -33,6 +33,8 @@
  */
 package fr.paris.lutece.plugins.health.check;
 
+import java.util.function.Supplier;
+
 import jakarta.enterprise.context.ApplicationScoped;
 
 import org.eclipse.microprofile.health.HealthCheck;
@@ -41,6 +43,7 @@ import org.eclipse.microprofile.health.HealthCheckResponseBuilder;
 import org.eclipse.microprofile.health.Startup;
 
 import fr.paris.lutece.portal.service.init.AppInit;
+import fr.paris.lutece.portal.service.init.StartupState;
 
 /**
  * MicroProfile Health Startup check for Lutece webapp initialization.
@@ -52,12 +55,15 @@ public class WebappStartupCheck implements HealthCheck
 {
     private static final String HEALTHCHECK_NAME = "webappSuccessfullyLoaded-startup";
 
+    private Supplier<StartupState> _startupState = AppInit::getStartupState;
+
     @Override
     public HealthCheckResponse call( )
     {
         HealthCheckResponseBuilder builder = HealthCheckResponse.named( HEALTHCHECK_NAME );
 
-        boolean loaded = AppInit.isWebappSuccessfullyLoaded( );
+        // UP once the Lutece services are started; DOWN while they are starting and after a failed startup (final)
+        boolean loaded = _startupState.get( ) == StartupState.STARTED;
 
         builder.status( loaded );
 
@@ -77,5 +83,16 @@ public class WebappStartupCheck implements HealthCheck
         }
 
         return builder.build( );
+    }
+
+    /**
+     * Sets the source of the startup state (tests)
+     *
+     * @param startupState
+     *            the source of the startup state
+     */
+    void setStartupState( Supplier<StartupState> startupState )
+    {
+        _startupState = startupState;
     }
 }

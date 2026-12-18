@@ -47,6 +47,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import fr.paris.lutece.plugins.health.test.TestHealthCheckResponseProvider;
+import fr.paris.lutece.portal.service.init.StartupState;
 
 class DatabaseCheckExecutorTest
 {
@@ -56,10 +57,18 @@ class DatabaseCheckExecutorTest
         HealthCheckResponse.setResponseProvider( new TestHealthCheckResponseProvider( ) );
     }
 
+    /** a readiness check of started services: the database is queried */
+    private static DatabaseReadinessCheck startedCheck( )
+    {
+        DatabaseReadinessCheck check = new DatabaseReadinessCheck( );
+        check.setStartupState( ( ) -> StartupState.STARTED );
+        return check;
+    }
+
     @Test
     void testExecutorReusedAcrossCalls( )
     {
-        DatabaseReadinessCheck check = new DatabaseReadinessCheck( );
+        DatabaseReadinessCheck check = startedCheck( );
         check.init( );
         ExecutorService executor = check.getExecutor( );
         assertNotNull( executor );
@@ -83,7 +92,7 @@ class DatabaseCheckExecutorTest
     @Test
     void testNoDetailsInResponse( )
     {
-        DatabaseReadinessCheck check = new DatabaseReadinessCheck( );
+        DatabaseReadinessCheck check = startedCheck( );
         check.init( );
 
         // The probe is anonymous: neither the query, nor the response time, nor the error message in the response
@@ -97,7 +106,7 @@ class DatabaseCheckExecutorTest
     @Test
     void testDownAfterShutdown( )
     {
-        DatabaseReadinessCheck check = new DatabaseReadinessCheck( );
+        DatabaseReadinessCheck check = startedCheck( );
         check.init( );
         check.shutdown( );
 

@@ -33,21 +33,52 @@
  */
 package fr.paris.lutece.plugins.health.check;
 
+import java.util.function.Supplier;
+
 import jakarta.enterprise.context.ApplicationScoped;
 
+import org.eclipse.microprofile.health.HealthCheckResponse;
 import org.eclipse.microprofile.health.Readiness;
 
+import fr.paris.lutece.portal.service.init.AppInit;
+import fr.paris.lutece.portal.service.init.StartupState;
+
 /**
- * MicroProfile Health Readiness check for database connectivity.
- * Exposed on /health/ready — is the database reachable before accepting traffic?
+ * MicroProfile Health Readiness check.
+ * Exposed on /health/ready — can the instance take traffic? UP only when the Lutece services are started (state STARTED) and the
+ * database is reachable: an instance still starting, or whose startup failed, is not ready.
  */
 @Readiness
 @ApplicationScoped
 public class DatabaseReadinessCheck extends AbstractDatabaseCheck
 {
+    private Supplier<StartupState> _startupState = AppInit::getStartupState;
+
     @Override
     protected String getCheckName( )
     {
         return "database-readiness";
+    }
+
+    @Override
+    public HealthCheckResponse call( )
+    {
+        // not started (starting or failed): not ready, the database is not queried. The probe is anonymous: status only
+        if ( _startupState.get( ) != StartupState.STARTED )
+        {
+            return HealthCheckResponse.named( getCheckName( ) ).down( ).build( );
+        }
+        return super.call( );
+    }
+
+    /**
+     * Sets the source of the startup state (tests)
+     *
+     * @param startupState
+     *            the source of the startup state
+     */
+    void setStartupState( Supplier<StartupState> startupState )
+    {
+        _startupState = startupState;
     }
 }
