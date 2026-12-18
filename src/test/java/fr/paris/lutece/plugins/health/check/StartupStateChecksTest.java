@@ -37,6 +37,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.sql.SQLException;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -45,6 +49,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import fr.paris.lutece.plugins.health.test.TestHealthCheckResponseProvider;
+import fr.paris.lutece.portal.service.init.AppInit;
 import fr.paris.lutece.portal.service.init.StartupState;
 
 /**
@@ -112,5 +117,48 @@ class StartupStateChecksTest
         HealthCheckResponse response = check.call( );
         assertEquals( HealthCheckResponse.Status.UP, response.getStatus( ) );
         assertFalse( response.getData( ).map( m -> m.containsKey( "cause" ) ).orElse( false ) );
+    }
+
+    @Test
+    void testFailedStartupGivesOnlyAGenericStatus( ) throws ReflectiveOperationException
+    {
+        // a failed init, as the core records it
+        Field fieldStatus = AppInit.class.getDeclaredField( "_status" );
+        fieldStatus.setAccessible( true );
+        Object status = fieldStatus.get( null );
+        Map<Field, Object> saved = new HashMap<>( );
+        for ( Field field : status.getClass( ).getDeclaredFields( ) )
+        {
+            field.setAccessible( true );
+            saved.put( field, field.get( status ) );
+        }
+        Method failed = status.getClass( ).getDeclaredMethod( "failed", Throwable.class );
+        failed.setAccessible( true );
+        try
+        {
+            failed.invoke( status, new SQLException( "Cannot connect to jdbc:mariadb://db.internal:3306/lutece user=lutece",
+                    new SQLException( "SELECT id_user FROM core_admin_user" ) ) );
+            assertEquals( StartupState.FAILED, AppInit.getStartupState( ) );
+            assertTrue( AppInit.getLoadingFailureCause( ).contains( "jdbc:" ) );
+
+            HealthCheckResponse response = new WebappStartupCheck( ).call( );
+
+            assertEquals( HealthCheckResponse.Status.DOWN, response.getStatus( ) );
+            Map<String, Object> data = response.getData( ).orElse( Map.of( ) );
+            assertEquals( Map.of( WebappStartupCheck.DATA_STATUS, WebappStartupCheck.STATUS_STARTUP_FAILED ), data );
+            assertFalse( data.values( ).stream( ).map( String::valueOf ).anyMatch( v -> v.contains( "jdbc:" ) || v.contains( "SELECT" ) ) );
+
+            // while starting: status only
+            WebappStartupCheck check = new WebappStartupCheck( );
+            check.setStartupState( ( ) -> StartupState.STARTING );
+            assertTrue( check.call( ).getData( ).map( Map::isEmpty ).orElse( true ) );
+        }
+        finally
+        {
+            for ( Map.Entry<Field, Object> entry : saved.entrySet( ) )
+            {
+                entry.getKey( ).set( status, entry.getValue( ) );
+            }
+        }
     }
 }

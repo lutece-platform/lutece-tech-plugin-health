@@ -54,6 +54,8 @@ import fr.paris.lutece.portal.service.init.StartupState;
 public class WebappStartupCheck implements HealthCheck
 {
     private static final String HEALTHCHECK_NAME = "webappSuccessfullyLoaded-startup";
+    static final String DATA_STATUS = "status";
+    static final String STATUS_STARTUP_FAILED = "startupFailed";
 
     private Supplier<StartupState> _startupState = AppInit::getStartupState;
 
@@ -63,23 +65,15 @@ public class WebappStartupCheck implements HealthCheck
         HealthCheckResponseBuilder builder = HealthCheckResponse.named( HEALTHCHECK_NAME );
 
         // UP once the Lutece services are started; DOWN while they are starting and after a failed startup (final)
-        boolean loaded = _startupState.get( ) == StartupState.STARTED;
+        StartupState state = _startupState.get( );
+        boolean loaded = state == StartupState.STARTED;
 
         builder.status( loaded );
 
-        if ( !loaded )
+        // The probe may be anonymous: a stable code only, the cause of a failed startup is in the log
+        if ( state == StartupState.FAILED )
         {
-            String cause = AppInit.getLoadingFailureCause( );
-            String details = AppInit.getLoadingFailureDetails( );
-
-            if ( cause != null )
-            {
-                builder.withData( "cause", cause );
-            }
-            if ( details != null )
-            {
-                builder.withData( "details", details );
-            }
+            builder.withData( DATA_STATUS, STATUS_STARTUP_FAILED );
         }
 
         return builder.build( );
