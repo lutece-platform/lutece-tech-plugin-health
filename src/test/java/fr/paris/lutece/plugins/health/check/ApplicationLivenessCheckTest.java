@@ -71,6 +71,33 @@ class ApplicationLivenessCheckTest
     }
 
     @Test
+    void testDownWhenDaemonCoordinatorDead( )
+    {
+        ApplicationLivenessCheck check = new ApplicationLivenessCheck( );
+        check.setDaemonCoordinatorAlive( ( ) -> false );
+        check.setEndedDaemonSchedules( ( ) -> 0 );
+
+        HealthCheckResponse response = check.call( );
+
+        assertEquals( HealthCheckResponse.Status.DOWN, response.getStatus( ) );
+        assertEquals( Boolean.FALSE, response.getData( ).get( ).get( "daemonCoordinatorAlive" ) );
+    }
+
+    @Test
+    void testEndedDaemonSchedulesAreOnlyCounted( )
+    {
+        ApplicationLivenessCheck check = new ApplicationLivenessCheck( );
+        check.setDaemonCoordinatorAlive( ( ) -> true );
+        check.setEndedDaemonSchedules( ( ) -> 2 );
+
+        HealthCheckResponse response = check.call( );
+
+        assertEquals( 2L, ( (Number) response.getData( ).get( ).get( "endedDaemonSchedules" ) ).longValue( ) );
+        // the status depends on the other criteria only (the webapp is not loaded in the tests)
+        assertEquals( Boolean.TRUE, response.getData( ).get( ).get( "daemonCoordinatorAlive" ) );
+    }
+
+    @Test
     void testDeadlockDetected( ) throws InterruptedException
     {
         ThreadMXBean threadMXBean = ManagementFactory.getThreadMXBean( );

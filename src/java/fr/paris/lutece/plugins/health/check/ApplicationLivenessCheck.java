@@ -35,6 +35,8 @@ package fr.paris.lutece.plugins.health.check;
 
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadMXBean;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
 
 import jakarta.enterprise.context.ApplicationScoped;
 
@@ -43,11 +45,14 @@ import org.eclipse.microprofile.health.HealthCheckResponse;
 import org.eclipse.microprofile.health.HealthCheckResponseBuilder;
 import org.eclipse.microprofile.health.Liveness;
 
+import fr.paris.lutece.portal.service.daemon.AppDaemonService;
 import fr.paris.lutece.portal.service.init.AppInit;
 
 /**
  * MicroProfile Health Liveness check of the Lutece webapp itself, exposed on /health/live.
- * Down only when a restart of the instance can repair it: webapp not loaded, or threads in deadlock. It does not depend
+ * Down only when a restart of the instance can repair it: webapp not loaded, threads in deadlock, or daemon coordinator thread dead (no daemon
+ * runs anymore, for example after an OutOfMemoryError). A daemon whose schedule ended is only counted: a daemon that always fails must not
+ * restart the site in a loop. It does not depend
  * on the database: an unavailable database is reported by the readiness check, which takes the instance out of the
  * traffic without restarting it (Lutece reconnects when the database is back).
  */
@@ -58,6 +63,11 @@ public class ApplicationLivenessCheck implements HealthCheck
     private static final String HEALTHCHECK_NAME = "application-liveness";
     private static final String DATA_WEBAPP_LOADED = "webappLoaded";
     private static final String DATA_DEADLOCKED_THREADS = "deadlockedThreads";
+    private static final String DATA_DAEMON_COORDINATOR_ALIVE = "daemonCoordinatorAlive";
+    private static final String DATA_ENDED_DAEMON_SCHEDULES = "endedDaemonSchedules";
+
+    private BooleanSupplier _daemonCoordinatorAlive = AppDaemonService::isDaemonCoordinatorAlive;
+    private IntSupplier _endedDaemonSchedules = AppDaemonService::countEndedDaemonSchedules;
 
     /**
      * {@inheritDoc}
@@ -68,11 +78,26 @@ public class ApplicationLivenessCheck implements HealthCheck
         boolean bLoaded = AppInit.isWebappSuccessfullyLoaded( );
         int nDeadlocked = countDeadlockedThreads( ManagementFactory.getThreadMXBean( ) );
 
+        boolean bCoordinatorAlive = _daemonCoordinatorAlive.getAsBoolean( );
+
+        // Counts only, never the daemon names: the probe may be anonymous and the names tell which plugins are installed
         HealthCheckResponseBuilder builder = HealthCheckResponse.named( HEALTHCHECK_NAME )
                 .withData( DATA_WEBAPP_LOADED, bLoaded )
-                .withData( DATA_DEADLOCKED_THREADS, nDeadlocked );
+                .withData( DATA_DEADLOCKED_THREADS, nDeadlocked )
+                .withData( DATA_DAEMON_COORDINATOR_ALIVE, bCoordinatorAlive )
+                .withData( DATA_ENDED_DAEMON_SCHEDULES, _endedDaemonSchedules.getAsInt( ) );
 
-        return builder.status( bLoaded && nDeadlocked == 0 ).build( );
+        return builder.status( bLoaded && nDeadlocked == 0 && bCoordinatorAlive ).build( );
+    }
+
+    void setDaemonCoordinatorAlive( BooleanSupplier daemonCoordinatorAlive )
+    {
+        _daemonCoordinatorAlive = daemonCoordinatorAlive;
+    }
+
+    void setEndedDaemonSchedules( IntSupplier endedDaemonSchedules )
+    {
+        _endedDaemonSchedules = endedDaemonSchedules;
     }
 
     /**
