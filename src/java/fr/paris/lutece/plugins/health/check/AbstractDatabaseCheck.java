@@ -33,6 +33,7 @@
  */
 package fr.paris.lutece.plugins.health.check;
 
+import java.util.NoSuchElementException;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -52,7 +53,9 @@ import org.eclipse.microprofile.health.HealthCheck;
 import org.eclipse.microprofile.health.HealthCheckResponse;
 import org.eclipse.microprofile.health.HealthCheckResponseBuilder;
 
-import fr.paris.lutece.portal.service.util.AppLogService;
+import fr.paris.lutece.portal.service.util.RepeatedErrorLog;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import fr.paris.lutece.util.sql.DAOUtil;
 
 /**
@@ -62,6 +65,8 @@ import fr.paris.lutece.util.sql.DAOUtil;
  */
 abstract class AbstractDatabaseCheck implements HealthCheck
 {
+    private static final Logger LOGGER = LogManager.getLogger( );
+    private static final RepeatedErrorLog DATABASE_ERRORS = new RepeatedErrorLog( LOGGER );
     private static final String THREAD_NAME_PREFIX = "health-database-check-";
     private static final AtomicInteger THREAD_COUNT = new AtomicInteger( );
 
@@ -144,11 +149,21 @@ abstract class AbstractDatabaseCheck implements HealthCheck
             boolean reachable = future.get( _lTimeoutMs, TimeUnit.MILLISECONDS );
 
             long durationMs = ( System.nanoTime( ) - start ) / 1_000_000;
-            AppLogService.debug( "Health check {} : query '{}' answered in {} ms", getCheckName( ), _strValidationQuery, durationMs );
+            LOGGER.debug( "Health check {} : query '{}' answered in {} ms", getCheckName( ), _strValidationQuery, durationMs );
 
-            if ( !reachable )
+            if ( reachable )
             {
-                AppLogService.error( "Health check {} : query '{}' returned no row", getCheckName( ), _strValidationQuery );
+                long lFailures = DATABASE_ERRORS.end( getCheckName( ) );
+
+                if ( lFailures > 0 )
+                {
+                    LOGGER.info( "Health check {} : the database answers again after {} failure(s) on this instance", getCheckName( ), lFailures );
+                }
+            }
+            else
+            {
+                DATABASE_ERRORS.errorWithoutException( getCheckName( ), "Health check " + getCheckName( ) + " : the validation query returned no row",
+                        new NoSuchElementException( ) );
             }
 
             return builder.status( reachable ).build( );
@@ -157,15 +172,15 @@ abstract class AbstractDatabaseCheck implements HealthCheck
         {
             future.cancel( true );
 
-            AppLogService.error( "Health check {} : query '{}' timed out after {} ms", getCheckName( ), _strValidationQuery, _lTimeoutMs );
+            // one line, then a count: the probes come every few seconds
+            DATABASE_ERRORS.errorWithoutException( getCheckName( ),
+                    "Health check " + getCheckName( ) + " : the database did not answer within " + _lTimeoutMs + " ms", e );
 
             return builder.down( ).build( );
         }
         catch( ExecutionException e )
         {
-            long durationMs = ( System.nanoTime( ) - start ) / 1_000_000;
-
-            AppLogService.error( "Health check {} : query '{}' failed after {} ms", getCheckName( ), _strValidationQuery, durationMs,
+            DATABASE_ERRORS.error( getCheckName( ), "Health check " + getCheckName( ) + " : the validation query failed",
                     e.getCause( ) != null ? e.getCause( ) : e );
 
             return builder.down( ).build( );
