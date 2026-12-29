@@ -34,12 +34,19 @@
 package fr.paris.lutece.plugins.health.check;
 
 import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
+import java.util.Arrays;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
+import java.util.stream.Collectors;
 
 import jakarta.enterprise.context.ApplicationScoped;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.eclipse.microprofile.health.HealthCheck;
 import org.eclipse.microprofile.health.HealthCheckResponse;
 import org.eclipse.microprofile.health.HealthCheckResponseBuilder;
@@ -60,12 +67,14 @@ import fr.paris.lutece.portal.service.init.AppInit;
 @ApplicationScoped
 public class ApplicationLivenessCheck implements HealthCheck
 {
+    private static final Logger LOGGER = LogManager.getLogger( );
     private static final String HEALTHCHECK_NAME = "application-liveness";
     private static final String DATA_WEBAPP_LOADED = "webappLoaded";
     private static final String DATA_DEADLOCKED_THREADS = "deadlockedThreads";
     private static final String DATA_DAEMON_COORDINATOR_ALIVE = "daemonCoordinatorAlive";
     private static final String DATA_ENDED_DAEMON_SCHEDULES = "endedDaemonSchedules";
 
+    private final AtomicBoolean _bDown = new AtomicBoolean( );
     private BooleanSupplier _daemonCoordinatorAlive = AppDaemonService::isDaemonCoordinatorAlive;
     private IntSupplier _endedDaemonSchedules = AppDaemonService::countEndedDaemonSchedules;
 
@@ -87,7 +96,56 @@ public class ApplicationLivenessCheck implements HealthCheck
                 .withData( DATA_DAEMON_COORDINATOR_ALIVE, bCoordinatorAlive )
                 .withData( DATA_ENDED_DAEMON_SCHEDULES, _endedDaemonSchedules.getAsInt( ) );
 
+        if ( bLoaded )
+        {
+            // not during the startup: the webapp is never loaded yet at the first probes
+            logChange( nDeadlocked == 0 && bCoordinatorAlive, bCoordinatorAlive );
+        }
+
         return builder.status( bLoaded && nDeadlocked == 0 && bCoordinatorAlive ).build( );
+    }
+
+    /**
+     * Writes the change of the state of the check once. The probe only gives counts and the instance is about to be restarted: what blocks the threads
+     * would be lost.
+     *
+     * @param bAlive
+     *            the state
+     * @param bCoordinatorAlive
+     *            whether the coordinator of the daemons is alive
+     */
+    private void logChange( boolean bAlive, boolean bCoordinatorAlive )
+    {
+        if ( bAlive == !_bDown.getAndSet( !bAlive ) )
+        {
+            return;
+        }
+
+        if ( bAlive )
+        {
+            LOGGER.info( "Liveness check: the application is alive again" );
+        }
+        else
+        {
+            LOGGER.error( "Liveness check down, the instance may be restarted. {}Threads in deadlock: {}",
+                    bCoordinatorAlive ? "" : "The coordinator of the daemons is stopped, no daemon runs anymore. ",
+                    describeDeadlockedThreads( ManagementFactory.getThreadMXBean( ) ) );
+        }
+    }
+
+    /**
+     * Describes the threads in deadlock
+     *
+     * @param threadMXBean
+     *            the thread management bean of the JVM
+     * @return for each thread its name, the lock it waits for, the owner of this lock and the first lines of its stack, "none" if there is no deadlock
+     */
+    static String describeDeadlockedThreads( ThreadMXBean threadMXBean )
+    {
+        long [ ] ids = findDeadlockedThreads( threadMXBean );
+        return ids == null ? "none"
+                : Arrays.stream( threadMXBean.getThreadInfo( ids, Integer.MAX_VALUE ) ).filter( Objects::nonNull ).map( ThreadInfo::toString )
+                        .collect( Collectors.joining( "\n", "\n", "" ) );
     }
 
     void setDaemonCoordinatorAlive( BooleanSupplier daemonCoordinatorAlive )
@@ -109,7 +167,12 @@ public class ApplicationLivenessCheck implements HealthCheck
      */
     static int countDeadlockedThreads( ThreadMXBean threadMXBean )
     {
-        long [ ] ids = threadMXBean.isSynchronizerUsageSupported( ) ? threadMXBean.findDeadlockedThreads( ) : threadMXBean.findMonitorDeadlockedThreads( );
+        long [ ] ids = findDeadlockedThreads( threadMXBean );
         return ( ids == null ) ? 0 : ids.length;
+    }
+
+    private static long [ ] findDeadlockedThreads( ThreadMXBean threadMXBean )
+    {
+        return threadMXBean.isSynchronizerUsageSupported( ) ? threadMXBean.findDeadlockedThreads( ) : threadMXBean.findMonitorDeadlockedThreads( );
     }
 }

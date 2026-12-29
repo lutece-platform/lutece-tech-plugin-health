@@ -119,6 +119,10 @@ class ApplicationLivenessCheckTest
         }
         assertTrue( nAfter >= nBefore + 2, "deadlocked threads before " + nBefore + ", after " + nAfter );
         assertEquals( HealthCheckResponse.Status.DOWN, new ApplicationLivenessCheck( ).call( ).getStatus( ) );
+
+        String strDescription = ApplicationLivenessCheck.describeDeadlockedThreads( threadMXBean );
+        assertTrue( strDescription.contains( "deadlock-a" ) && strDescription.contains( "deadlock-b" ), strDescription );
+        assertTrue( strDescription.contains( "owned by" ), strDescription );
     }
 
     private static void startLocking( String strName, Object first, Object second, CountDownLatch latch )
